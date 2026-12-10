@@ -1,20 +1,22 @@
 # Kestrel Nova Company Policy Q&A Assistant
 
-A source-grounded Company Policy Question-Answering API developed for the fictional Kestrel Nova Ltd assessment.
+An embedding-based Retrieval-Augmented Generation (RAG) application developed as a technical assessment project for the fictional Kestrel Nova Ltd.
 
-The application allows employees to ask questions about company policies through a REST API. It retrieves relevant policy information, provides supporting quotations and citations, and refuses questions when the supplied documents do not contain sufficient evidence.
+The application allows employees to ask questions about company policies through a REST API. It retrieves relevant passages from the supplied policy documents, generates evidence-grounded answers, and provides citations to the original sources. When sufficient supporting evidence is unavailable, the assistant refuses to answer.
 
 ## Features
 
 - REST API built with FastAPI.
-- Section-level policy retrieval using BM25 ranking.
-- Deterministic routing for known policy questions.
-- Extractive evidence selection from original policy documents.
-- Source-grounded answers with document and section citations.
-- Citation validation against the original Markdown files.
+- Embedding-based semantic retrieval.
+- Section-level indexing of ten Markdown policy documents.
+- Local embeddings using Ollama and `all-minilm`.
+- Local answer generation using `qwen2.5:1.5b`.
+- Cosine similarity for ranking retrieved policy sections.
+- Evidence-grounded answers with document and section citations.
+- Exact quotation extraction from source documents.
 - Conservative refusal mechanism for unsupported questions.
-- Automated evaluation of the 15 supplied assessment questions.
-- Automated API tests using pytest.
+- Automated evaluation against 15 assessment questions.
+- API tests using pytest.
 
 ## Project Structure
 
@@ -23,7 +25,8 @@ company-policy-assistant/
 │
 ├── app/
 │   ├── __init__.py
-│   └── main.py
+│   ├── main.py
+│   └── rag.py
 │
 ├── policies/
 │   ├── 01_annual_leave_policy.md
@@ -55,21 +58,25 @@ company-policy-assistant/
 
 ## Requirements
 
-- Python 3.10 or later
-- pip
+- Python 3.10 or later.
+- pip.
+- [Ollama](https://ollama.com/) installed and running.
+- The following local Ollama models:
+  - `all-minilm` — text embeddings.
+  - `qwen2.5:1.5b` — answer generation.
 
-No paid API, external language model, or API credentials are required.
+The project uses locally hosted models and does not require paid API access or external AI API credentials.
 
 ## Installation and Setup
 
-Clone the repository:
+### 1. Clone the repository
 
 ```bash
 git clone https://github.com/ManLikeEben/company-policy-qa-assistant.git
 cd company-policy-qa-assistant
 ```
 
-Create a virtual environment:
+### 2. Create a virtual environment
 
 ```bash
 python -m venv .venv
@@ -89,10 +96,23 @@ macOS/Linux:
 source .venv/bin/activate
 ```
 
-Install dependencies:
+### 3. Install dependencies
 
 ```bash
 python -m pip install -r requirements.txt
+```
+
+### 4. Download the Ollama models
+
+```bash
+ollama pull all-minilm
+ollama pull qwen2.5:1.5b
+```
+
+Ensure Ollama is running and accessible at its default local address:
+
+```text
+http://localhost:11434
 ```
 
 ## Running the Application
@@ -160,23 +180,18 @@ Example response:
 {
   "question": "How much paternity leave do I get?",
   "answered": true,
-  "answer": "Fathers and partners receive 10 working days of paternity leave at full pay. It must be taken within 3 months of the child's birth or adoption and may be taken in up to two blocks.",
+  "answer": "Fathers and partners receive 10 working days of paternity leave at full pay.",
   "citations": [
     {
       "doc_id": "08_parental_leave_policy",
       "section": "2",
       "quote": "Fathers and partners receive **10 working days** of paternity leave at full pay."
-    },
-    {
-      "doc_id": "08_parental_leave_policy",
-      "section": "2",
-      "quote": "It must be taken within **3 months** of the child's birth or adoption and may be taken in up to two blocks."
     }
   ]
 }
 ```
 
-Every answered response includes at least one citation.
+Every answered response includes at least one supporting citation.
 
 When sufficient evidence is unavailable, the API returns:
 
@@ -193,59 +208,66 @@ When sufficient evidence is unavailable, the API returns:
 
 ### 1. Knowledge Source
 
-The ten supplied Markdown policy documents are the application's sole knowledge source.
+The assistant uses ten Markdown policy documents as its knowledge base.
 
-The documents are loaded locally and retained with their original content so that retrieved information can be checked against the source.
+These documents cover areas including annual leave, sick leave, remote work, business travel, expenses, IT security, learning and development, parental leave, gifts, and working hours.
 
-### 2. Question Processing and Routing
+The supplied documents are the application's source of truth.
 
-The system first checks incoming questions against a collection of predefined policy-intent patterns.
+### 2. Document Processing and Chunking
 
-These deterministic routes provide precise, structured answers for known assessment questions, with citations pointing to the relevant policy passages.
+The policy documents are loaded and divided into numbered sections.
 
-### 3. Retrieval Strategy: BM25
+This section-level approach preserves the relationship between each passage and its original document, allowing the application to return traceable citations.
 
-When a question does not match a predefined route, the application uses BM25 (Best Matching 25) to rank policy sections according to their relevance to the question.
+The current knowledge base contains 48 indexed policy sections.
 
-The retrieval process:
+### 3. Embedding-Based Retrieval
 
-1. Normalises the question and extracts searchable terms.
-2. Divides policy documents into numbered Markdown sections.
-3. Calculates BM25 relevance scores for the sections.
-4. Ranks the most relevant sections.
-5. Selects the highest-ranking evidence when it satisfies the retrieval threshold.
+The application uses Ollama's `all-minilm` embedding model to convert policy sections and incoming questions into numerical vector representations.
 
-BM25 was selected because it provides lightweight, explainable lexical retrieval without requiring external services or model downloads.
+Retrieval works by:
 
-### 4. Evidence Extraction
+1. Loading and processing the policy documents.
+2. Generating embeddings for the indexed policy sections.
+3. Generating an embedding for the incoming question.
+4. Comparing the question embedding with policy-section embeddings using cosine similarity.
+5. Ranking sections according to semantic relevance.
+6. Selecting the top three relevant sections for evidence extraction.
 
-After retrieving relevant sections, the application examines their individual lines and identifies the strongest matching evidence.
+This approach helps retrieve relevant policy passages even when a question uses wording different from the original document.
 
-Rather than generating unsupported policy statements, the fallback response uses text extracted directly from the source document.
+### 4. Answer Generation
+
+The retrieved policy evidence is passed to the local `qwen2.5:1.5b` language model.
+
+The model generates responses using the retrieved context, with instructions to avoid unsupported claims.
+
+The application is designed to ground answers in the supplied company policies rather than rely on the model's general knowledge.
 
 ### 5. Citation and Evidence Validation
 
+Citations identify the exact source of the information used in an answer.
+
 Each citation contains:
 
-- `doc_id`: The source filename without the `.md` extension.
-- `section`: The relevant top-level policy section number.
-- `quote`: The supporting quotation copied from the source.
+- `doc_id`: Source filename without the `.md` extension.
+- `section`: Relevant top-level policy section number.
+- `quote`: Supporting quotation extracted from the original policy document.
 
-The application checks that each quotation exists in its corresponding original policy document before returning the response.
+This makes answers traceable and allows users to verify the information against the source material.
 
 ### 6. Refusal Mechanism
 
-The assistant follows a conservative approach when answering policy questions.
+The assistant uses a conservative refusal strategy.
 
-If a predefined answer cannot be validated and retrieval does not produce sufficient evidence, the system returns:
+When the retrieved documents do not provide sufficient evidence, the application returns:
 
 - `answered: false`
-- An explanatory response.
+- A brief explanatory answer.
 - An empty citations array.
 
-This prevents the assistant from inventing company policies.
-
-For example, questions about pension contribution percentages, office pets, and employee stock-option vesting are refused because the supplied policies do not establish those rules.
+This is intended to reduce hallucinations and prevent the assistant from inventing company policies.
 
 ## Evaluation
 
@@ -255,41 +277,31 @@ Run the evaluation script:
 python evaluation/run_evaluation.py
 ```
 
-The evaluator processes all 15 supplied questions and compares responses against predefined expected facts and policy citations.
+The evaluator processes all 15 assessment questions and records the assistant's responses, citations, and evaluation outcomes.
 
 It checks:
 
-- Required factual information.
-- Expected policy document and section citations.
+- Expected factual information.
+- Relevant policy document and section citations.
 - Correct refusal behaviour for unsupported questions.
 - Missing information and citation mismatches.
 
-The evaluation produces `evaluation/results.csv` with these columns:
-
-| Column | Description |
-|---|---|
-| id | Test question identifier |
-| question | Original test question |
-| answered | Whether the assistant answered |
-| answer | Generated response |
-| citations | Supporting policy document and section references |
-| outcome | Evaluation classification |
-| notes | Explanation of the evaluation result |
+The results are saved in `evaluation/results.csv`.
 
 ### Latest Evaluation Results
 
 | Metric | Result |
 |---|---:|
 | Total questions | 15 |
-| Correct answers | 12 |
-| Partially correct | 0 |
+| Fully correct answers | 10 |
+| Partially correct answers | 1 |
 | Incorrect answers | 0 |
 | Correct refusals | 3 |
+| Wrong refusals | 1 |
 | Missed refusals | 0 |
-| Wrong refusals | 0 |
-| Successful outcomes | 15/15 |
+| Fully successful outcomes | 13/15 |
 
-These results are based on automated rule-based evaluation against predefined expected facts and citations. They should not be interpreted as independent human grading or a comprehensive measure of semantic answer quality.
+The evaluation results are based on automated checks against predefined expected facts and citations. They should not be interpreted as independent human grading or a comprehensive measure of semantic answer quality.
 
 ## Automated Tests
 
@@ -299,36 +311,33 @@ Run the API test suite:
 python -m pytest -q
 ```
 
-The tests cover the application's API behaviour and response handling.
-
 Latest local test result:
 
 ```text
 4 passed
 ```
 
+The tests cover the application's API behaviour and response handling.
+
 ## Limitations and Future Improvements
 
-The implementation uses deterministic policy routing and BM25 lexical retrieval rather than neural semantic embeddings.
+Although the application uses embedding-based retrieval and local language models, there are opportunities for further improvement:
 
-Consequently, retrieval performance may vary with unfamiliar wording, complex paraphrases, and questions requiring multiple policy sections.
-
-Potential future improvements include:
-
-- Semantic embedding-based retrieval and vector indexing.
-- More comprehensive paraphrase and edge-case testing.
-- Improved multi-section evidence aggregation.
-- Human-reviewed evaluation labels.
-- A generative answer layer constrained by retrieved policy evidence.
+- Improve retrieval accuracy for complex paraphrased questions.
+- Expand multi-section evidence aggregation.
+- Improve answer consistency and citation coverage.
+- Introduce human-reviewed evaluation labels.
+- Expand testing across ambiguous and adversarial questions.
+- Explore more advanced retrieval and reranking techniques.
 
 ## Security and Configuration
 
-The application does not require external API credentials.
+The application uses locally hosted models and does not require external API credentials.
 
 The optional `PORT` configuration is documented in `.env.example`.
 
-Environment files containing real credentials should never be committed to the repository.
+Environment files containing sensitive credentials should never be committed to the repository.
 
 ## License and Assessment Context
 
-Developed as a technical assessment project using fictional company policies supplied for the exercise.
+Developed as a technical assessment project using fictional company policy documents supplied for the exercise.
