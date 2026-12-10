@@ -5,6 +5,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
+from app.rag import RAGEngine
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_DIR = ROOT / "policies"
@@ -92,6 +93,16 @@ RULES = [
 
 POLICY_TEXT = {}
 POLICY_SECTIONS = []
+RAG_ENGINE = None
+
+
+def get_rag_engine():
+    global RAG_ENGINE
+
+    if RAG_ENGINE is None:
+        RAG_ENGINE = RAGEngine(POLICY_SECTIONS)
+
+    return RAG_ENGINE
 
 STOPWORDS = {
     "what", "when", "where", "which", "who", "why", "how",
@@ -357,61 +368,13 @@ def extract_evidence(question, section):
 # ============================================================
 
 def answer_question(question: str):
+    engine = get_rag_engine()
+    retrieved_sections = engine.retrieve(question)
 
-    # First, check the curated answers for known policy questions.
-    # These provide precise answers to the supplied assessment questions.
-
-    q = question.lower()
-
-    for pattern, result in RULES:
-
-        if re.search(pattern, q):
-
-            citations = result["citations"]
-
-            if valid_citations(citations):
-
-                return {
-                    "question": question,
-                    "answered": True,
-                    "answer": result["answer"],
-                    "citations": unique_citations(citations)
-                }
-
-    # If no curated answer matches, retrieve relevant policy sections.
-    retrieved_sections = retrieve_sections(question)
-
-    for section in retrieved_sections:
-
-        evidence = extract_evidence(question, section)
-
-        if evidence is None:
-            continue
-
-        citation = c(
-            section["doc_id"],
-            section["section"],
-            evidence
-        )
-
-        if not valid_citations([citation]):
-            continue
-
-        return {
-            "question": question,
-            "answered": True,
-            "answer": evidence,
-            "citations": [citation]
-        }
-
-    # Refuse to answer when sufficient policy evidence is unavailable.
     return {
         "question": question,
-        "answered": False,
-        "answer": "The policy documents do not contain sufficient information to answer this question.",
-        "citations": []
+        **engine.generate_answer(question, retrieved_sections)
     }
-
 
 @app.get("/health")
 def health():
